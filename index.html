@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>تطبيق رصد وتحليل التغيرات البيئية</title>
-  <script src="https://api.mapbox.com/mapbox-gl-js/v3.5.1/mapbox-gl.js"></script>
-  <link href="https://api.mapbox.com/mapbox-gl-js/v3.5.1/mapbox-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     * { box-sizing: border-box; font-family: Tahoma, Arial, sans-serif; }
     body { margin: 0; display: flex; height: 100vh; overflow: hidden; }
     #sidebar {
       width: 340px; background: #f9f9f9; border-left: 2px solid #0B4F6C;
-      padding: 12px; overflow-y: auto; z-index: 2;
+      padding: 12px; overflow-y: auto; z-index: 1000;
     }
     #map { flex: 1; height: 100vh; }
     h2 { font-size: 15px; color: #c0392b; margin: 4px 0; }
@@ -83,16 +83,18 @@
 
   <script>
     const API_BASE = "https://zaid919191.pythonanywhere.com";
-    mapboxgl.accessToken = 'pk.eyJ1IjoiemFpZDIyNzciLCJhIjoiY214dWhrdDliMGd2cTNmcXpnYnd0dmEwciJ9.kJ1sZHnBHFakyDPo_qkm5w';
 
-    const map = new mapboxgl.Map({
-      container: 'map',
-      style: 'mapbox://styles/mapbox/satellite-streets-v12',
-      center: [46.30644, 30.94343],
-      zoom: 12
-    });
+    // خريطة Leaflet مجانية بدون حاجة لأي Token
+    const map = L.map('map').setView([30.94343, 46.30644], 12);
 
-    // ضبط التاريخ الافتراضي إلى اليوم الحقيقي
+    // صور أقمار صناعية مجانية من Esri
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Esri'
+    }).addTo(map);
+
+    let geeLayer = null;
+
+    // ضبط التاريخ الافتراضي إلى اليوم
     const today = new Date().toISOString().split('T')[0];
     document.getElementById('date1').value = today;
 
@@ -109,39 +111,49 @@
     }
 
     function goIncident(name, lon, lat, zoom) {
-      map.flyTo({ center: [lon, lat], zoom: zoom });
-      showLayer(true);
+      map.setView([lat, lon], zoom);
+      showLayer(true, lon, lat);
     }
 
-    async function showLayer(fromIncident) {
+    async function showLayer(fromIncident, customLon, customLat) {
       const date1 = document.getElementById('date1').value;
       const layer = document.getElementById('layerSelect').value;
       const center = map.getCenter();
+      const lon = customLon !== undefined ? customLon : center.lng;
+      const lat = customLat !== undefined ? customLat : center.lat;
       const alertEl = document.getElementById(fromIncident ? 'incidentAlert' : 'showAlert');
 
-      const res = await fetch(`${API_BASE}/api/layer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ layer, date1, lon: center.lng, lat: center.lat, radius: 4000 })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        alertEl.textContent = data.error || 'حدث خطأ';
+      alertEl.textContent = 'جاري تحميل الطبقة...';
+      alertEl.style.display = 'block';
+
+      try {
+        const res = await fetch(`${API_BASE}/api/layer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ layer, date1, lon, lat, radius: 4000 })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          alertEl.textContent = data.error || 'حدث خطأ';
+          alertEl.style.display = 'block';
+          return;
+        }
+
+        if (geeLayer) {
+          map.removeLayer(geeLayer);
+        }
+
+        geeLayer = L.tileLayer(data.tile_url, { opacity: 0.85 }).addTo(map);
+
+        if (data.rain_warning) {
+          alertEl.textContent = data.rain_message;
+          alertEl.style.display = 'block';
+        } else {
+          alertEl.style.display = 'none';
+        }
+      } catch (err) {
+        alertEl.textContent = 'تعذر الاتصال بالسيرفر: ' + err.message;
         alertEl.style.display = 'block';
-        return;
-      }
-
-      if (map.getLayer('gee-layer')) map.removeLayer('gee-layer');
-      if (map.getSource('gee-src')) map.removeSource('gee-src');
-
-      map.addSource('gee-src', { type: 'raster', tiles: [data.tile_url], tileSize: 256 });
-      map.addLayer({ id: 'gee-layer', type: 'raster', source: 'gee-src', paint: { 'raster-opacity': 0.85 } });
-
-      if (data.rain_warning) {
-        alertEl.textContent = data.rain_message;
-        alertEl.style.display = 'block';
-      } else {
-        alertEl.style.display = 'none';
       }
     }
 
@@ -149,14 +161,24 @@
       const date1 = document.getElementById('date1').value;
       const layer = document.getElementById('layerSelect').value;
       const center = map.getCenter();
+      const resultEl = document.getElementById('areaResult');
 
-      const res = await fetch(`${API_BASE}/api/area`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ layer, date1, lon: center.lng, lat: center.lat, radius: 4000 })
-      });
-      const data = await res.json();
-      document.getElementById('areaResult').textContent = `المساحة: ${data.area_km2} km² (${data.area_m2} m²)`;
+      resultEl.textContent = 'جاري الحساب...';
+      try {
+        const res = await fetch(`${API_BASE}/api/area`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ layer, date1, lon: center.lng, lat: center.lat, radius: 4000 })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          resultEl.textContent = data.error || 'حدث خطأ';
+          return;
+        }
+        resultEl.textContent = `المساحة: ${data.area_km2} km² (${data.area_m2} m²)`;
+      } catch (err) {
+        resultEl.textContent = 'تعذر الاتصال بالسيرفر';
+      }
     }
   </script>
 </body>
