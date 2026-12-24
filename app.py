@@ -11,7 +11,7 @@ CORS(app)
 # تهيئة Google Earth Engine
 # =========================================================================
 def init_ee():
-    key_path = os.environ.get("EE_SERVICE_ACCOUNT_KEY", "/home/zaid919191/service_account.json")
+    key_path = os.environ.get("ZD_SARH", "/home/zaid919191/service_account.json")
     if os.path.exists(key_path):
         with open(key_path, "r", encoding="utf-8") as f:
             key_data = json.load(f)
