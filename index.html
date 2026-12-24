@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>تطبيق رصد وتحليل التغيرات البيئية</title>
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.5.1/mapbox-gl.js"></script>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.5.1/mapbox-gl.css" rel="stylesheet" />
+  <style>
+    * { box-sizing: border-box; font-family: Tahoma, Arial, sans-serif; }
+    body { margin: 0; display: flex; height: 100vh; overflow: hidden; }
+    #sidebar {
+      width: 340px; background: #f9f9f9; border-left: 2px solid #0B4F6C;
+      padding: 12px; overflow-y: auto; z-index: 2;
+    }
+    #map { flex: 1; height: 100vh; }
+    h2 { font-size: 15px; color: #c0392b; margin: 4px 0; }
+    .author { font-size: 12px; color: #0B4F6C; font-weight: bold; margin-bottom: 10px; }
+    .card {
+      background: #fff; border: 1px solid #d0d7de; border-radius: 6px;
+      padding: 8px; margin-bottom: 10px;
+    }
+    label { display: block; font-size: 12px; font-weight: bold; margin-bottom: 4px; color: #222; }
+    input, select, button {
+      width: 100%; padding: 6px 8px; margin-bottom: 6px;
+      border-radius: 4px; border: 1px solid #bbb; font-size: 12px;
+    }
+    button { cursor: pointer; font-weight: bold; background: #eef5fc; color: #0B4F6C; border-color: #0B4F6C; }
+    button:hover { background: #d6e9f9; }
+    .btn-row { display: flex; gap: 6px; }
+    .incident-btn { background: #fffafa; border-color: #c0392b; color: #8b0000; text-align: right; }
+    .alert-box {
+      display: none; background: #fff3cd; color: #c0392b; border: 1px solid #c0392b;
+      padding: 6px; font-size: 11px; font-weight: bold; border-radius: 4px; margin-top: 4px;
+    }
+    .result-box {
+      font-size: 12px; font-weight: bold; color: #0B4F6C;
+      background: #eef5fc; padding: 6px; border-radius: 4px; margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="sidebar">
+    <h2>🔍 تطبيق لرصد وتحليل التغيرات البيئية</h2>
+    <div class="author">Eng. Zaid Azeiz</div>
+
+    <div class="card">
+      <label>🚨 الحوادث البيئية:</label>
+      <button class="incident-btn" onclick="goIncident('كسر أنبوب طريق المطار', 46.20034, 31.02687, 16)">📍 كسر أنبوب طريق المطار</button>
+      <button class="incident-btn" onclick="goIncident('المحطة الكهربائية - أبو غرق', 44.31721, 32.54387, 16)">📍 المحطة الكهربائية - أبو غرق</button>
+      <button class="incident-btn" onclick="goIncident('تلوث الأنهر جنوب الناصرية', 46.30644, 30.94343, 13)">📍 تلوث الأنهر جنوب الناصرية</button>
+      <div id="incidentAlert" class="alert-box"></div>
+    </div>
+
+    <div class="card">
+      <label>التحليل المطلوب:</label>
+      <select id="layerSelect" onchange="clearAlerts()">
+        <option value="Pollution">🌍 التغيرات البيئية</option>
+        <option value="OilSpill">🛢️ انسكابات زيتية أو ظلال</option>
+        <option value="oilsara">🔥 شعلات حرق الغاز</option>
+        <option value="Vegetation">🌿 الغطاء النباتي (NDVI)</option>
+        <option value="WaterH2O">💧 المياه والأنهار (NDWI)</option>
+        <option value="Desertication">🏜️ تضرر الأرض والقشط</option>
+        <option value="Salinity">🧂 تسبخ التربة (Salinity)</option>
+        <option value="N2_Heat">🌫️ حرارية NO2</option>
+      </select>
+
+      <label>التاريخ 1:</label>
+      <input type="date" id="date1" onchange="onDateChange()" />
+      <div id="futureAlert" class="alert-box">⚠️ تنبيه: التاريخ المحدد في المستقبل.</div>
+
+      <div class="btn-row">
+        <button onclick="showLayer(false)">🗺️ أظهار</button>
+        <button onclick="calcArea()">🧮 حساب</button>
+      </div>
+      <div id="showAlert" class="alert-box"></div>
+      <div id="areaResult" class="result-box">المساحة: - km²</div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+
+  <script>
+    const API_BASE = 'http://127.0.0.1:5000';
+    mapboxgl.accessToken = 'YOUR_MAPBOX_ACCESS_TOKEN';
+
+    const map = new mapboxgl.Map({
+      container: 'map',
+      style: 'mapbox://styles/mapbox/satellite-streets-v12',
+      center: [46.30644, 30.94343],
+      zoom: 12
+    });
+
+    // ضبط التاريخ الافتراضي إلى اليوم الحقيقي
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('date1').value = today;
+
+    function clearAlerts() {
+      document.getElementById('showAlert').style.display = 'none';
+      document.getElementById('incidentAlert').style.display = 'none';
+    }
+
+    function onDateChange() {
+      clearAlerts();
+      const d1 = document.getElementById('date1').value;
+      const now = new Date().toISOString().split('T')[0];
+      document.getElementById('futureAlert').style.display = (d1 > now) ? 'block' : 'none';
+    }
+
+    function goIncident(name, lon, lat, zoom) {
+      map.flyTo({ center: [lon, lat], zoom: zoom });
+      showLayer(true);
+    }
+
+    async function showLayer(fromIncident) {
+      const date1 = document.getElementById('date1').value;
+      const layer = document.getElementById('layerSelect').value;
+      const center = map.getCenter();
+      const alertEl = document.getElementById(fromIncident ? 'incidentAlert' : 'showAlert');
+
+      const res = await fetch(`${API_BASE}/api/layer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layer, date1, lon: center.lng, lat: center.lat, radius: 4000 })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alertEl.textContent = data.error || 'حدث خطأ';
+        alertEl.style.display = 'block';
+        return;
+      }
+
+      if (map.getLayer('gee-layer')) map.removeLayer('gee-layer');
+      if (map.getSource('gee-src')) map.removeSource('gee-src');
+
+      map.addSource('gee-src', { type: 'raster', tiles: [data.tile_url], tileSize: 256 });
+      map.addLayer({ id: 'gee-layer', type: 'raster', source: 'gee-src', paint: { 'raster-opacity': 0.85 } });
+
+      if (data.rain_warning) {
+        alertEl.textContent = data.rain_message;
+        alertEl.style.display = 'block';
+      } else {
+        alertEl.style.display = 'none';
+      }
+    }
+
+    async function calcArea() {
+      const date1 = document.getElementById('date1').value;
+      const layer = document.getElementById('layerSelect').value;
+      const center = map.getCenter();
+
+      const res = await fetch(`${API_BASE}/api/area`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layer, date1, lon: center.lng, lat: center.lat, radius: 4000 })
+      });
+      const data = await res.json();
+      document.getElementById('areaResult').textContent = `المساحة: ${data.area_km2} km² (${data.area_m2} m²)`;
+    }
+  </script>
+</body>
+</html>
